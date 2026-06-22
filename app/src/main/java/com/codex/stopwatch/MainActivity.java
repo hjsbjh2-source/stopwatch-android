@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -25,6 +26,16 @@ import android.widget.ScrollView;
 import android.widget.Space;
 import android.widget.TextView;
 
+import com.google.android.gms.ads.AdError;
+import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
+import com.google.android.gms.ads.AdView;
+import com.google.android.gms.ads.FullScreenContentCallback;
+import com.google.android.gms.ads.LoadAdError;
+import com.google.android.gms.ads.MobileAds;
+import com.google.android.gms.ads.interstitial.InterstitialAd;
+import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -32,6 +43,8 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "stopwatch_state";
     private static final long TRICK_SNAP_WINDOW_MILLIS = 200L;
+    private static final String BANNER_AD_UNIT_ID = "ca-app-pub-5213198969974533/7689431090";
+    private static final String INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-5213198969974533/9549307677";
     private static final int BLACK = Color.rgb(0, 0, 0);
     private static final int WHITE = Color.rgb(245, 245, 247);
     private static final int SUBTLE = Color.rgb(118, 118, 128);
@@ -52,6 +65,8 @@ public class MainActivity extends Activity {
     private TextView rightButton;
     private TimerDialView timerDialView;
     private LinearLayout lapListView;
+    private AdView bannerAdView;
+    private InterstitialAd interstitialAd;
 
     private long baseElapsedMillis;
     private long startRealtimeMillis;
@@ -78,6 +93,11 @@ public class MainActivity extends Activity {
         updateTime();
         updateControls();
         renderLaps();
+
+        MobileAds.initialize(this, initializationStatus -> {
+            loadBannerAd();
+            loadInterstitialAd();
+        });
     }
 
     @Override
@@ -86,18 +106,27 @@ public class MainActivity extends Activity {
         if (running) {
             startTicker();
         }
+        if (bannerAdView != null) {
+            bannerAdView.resume();
+        }
     }
 
     @Override
     protected void onPause() {
         saveState();
         handler.removeCallbacks(ticker);
+        if (bannerAdView != null) {
+            bannerAdView.pause();
+        }
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(ticker);
+        if (bannerAdView != null) {
+            bannerAdView.destroy();
+        }
         super.onDestroy();
     }
 
@@ -130,23 +159,16 @@ public class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("스톱워치");
+        title.setText("StopGo");
         title.setTextColor(WHITE);
-        title.setTextSize(18);
+        title.setTextSize(22);
         title.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         title.setIncludeFontPadding(false);
-        header.addView(title, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        header.addView(title, new LinearLayout.LayoutParams(0, dp(46), 1f));
 
-        TextView precision = new TextView(this);
-        precision.setText("1/100초");
-        precision.setTextColor(SUBTLE);
-        precision.setTextSize(12);
-        precision.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        precision.setIncludeFontPadding(false);
-        header.addView(precision, new LinearLayout.LayoutParams(0, dp(40), 1f));
         root.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(40)
+                dp(46)
         ));
 
         Space topSpacer = new Space(this);
@@ -166,7 +188,7 @@ public class MainActivity extends Activity {
         timeView = new TextView(this);
         timeView.setGravity(Gravity.CENTER);
         timeView.setTextColor(WHITE);
-        timeView.setTextSize(40);
+        timeView.setTextSize(46);
         timeView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         timeView.setIncludeFontPadding(false);
         timeView.setLetterSpacing(0f);
@@ -177,7 +199,7 @@ public class MainActivity extends Activity {
         ));
         root.addView(dialFrame, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(222)
+                dp(288)
         ));
 
         LinearLayout controls = new LinearLayout(this);
@@ -185,7 +207,7 @@ public class MainActivity extends Activity {
         controls.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(76)
+                dp(88)
         );
         controlsParams.topMargin = dp(18);
 
@@ -209,9 +231,9 @@ public class MainActivity extends Activity {
                 dp(64)
         );
         lapHeaderParams.topMargin = dp(8);
-        lapHeader.addView(createLapText("랩", 12, SUBTLE, Gravity.START), new LinearLayout.LayoutParams(0, dp(64), 0.75f));
+        lapHeader.addView(createLapText("랩", 14, SUBTLE, Gravity.START), new LinearLayout.LayoutParams(0, dp(64), 0.75f));
         lapHeader.addView(createSecretSegmentHeader(), new LinearLayout.LayoutParams(0, dp(64), 1.8f));
-        lapHeader.addView(createLapText("전체", 12, SUBTLE, Gravity.END), new LinearLayout.LayoutParams(0, dp(64), 0.75f));
+        lapHeader.addView(createLapText("전체", 14, SUBTLE, Gravity.END), new LinearLayout.LayoutParams(0, dp(64), 0.75f));
         root.addView(lapHeader, lapHeaderParams);
 
         ScrollView scrollView = new ScrollView(this);
@@ -230,7 +252,74 @@ public class MainActivity extends Activity {
         );
         root.addView(scrollView, listParams);
 
+        bannerAdView = new AdView(this);
+        bannerAdView.setAdUnitId(BANNER_AD_UNIT_ID);
+        bannerAdView.setAdSize(adaptiveBannerSize());
+        LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        bannerParams.gravity = Gravity.CENTER_HORIZONTAL;
+        bannerParams.topMargin = dp(6);
+        // 루트 좌우 패딩(22dp)을 상쇄해 배너를 화면 양 끝까지 채운다.
+        bannerParams.leftMargin = -dp(22);
+        bannerParams.rightMargin = -dp(22);
+        root.addView(bannerAdView, bannerParams);
+
         return root;
+    }
+
+    private AdSize adaptiveBannerSize() {
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int adWidthDp = Math.round(metrics.widthPixels / metrics.density);
+        return AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(this, adWidthDp);
+    }
+
+    private void loadBannerAd() {
+        if (bannerAdView != null) {
+            bannerAdView.loadAd(new AdRequest.Builder().build());
+        }
+    }
+
+    private void loadInterstitialAd() {
+        InterstitialAd.load(
+                this,
+                INTERSTITIAL_AD_UNIT_ID,
+                new AdRequest.Builder().build(),
+                new InterstitialAdLoadCallback() {
+                    @Override
+                    public void onAdLoaded(InterstitialAd ad) {
+                        interstitialAd = ad;
+                        ad.setFullScreenContentCallback(new FullScreenContentCallback() {
+                            @Override
+                            public void onAdDismissedFullScreenContent() {
+                                interstitialAd = null;
+                                loadInterstitialAd();
+                            }
+
+                            @Override
+                            public void onAdFailedToShowFullScreenContent(AdError adError) {
+                                interstitialAd = null;
+                                loadInterstitialAd();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onAdFailedToLoad(LoadAdError loadAdError) {
+                        interstitialAd = null;
+                    }
+                }
+        );
+    }
+
+    private void showInterstitialAd() {
+        if (interstitialAd != null) {
+            interstitialAd.show(this);
+        } else {
+            // 아직 준비되지 않았으면 다음 리셋을 위해 미리 로드한다.
+            loadInterstitialAd();
+        }
     }
 
     private View createSecretSegmentHeader() {
@@ -274,16 +363,16 @@ public class MainActivity extends Activity {
     private TextView createCircleButton() {
         TextView button = new TextView(this);
         button.setGravity(Gravity.CENTER);
-        button.setTextSize(14);
+        button.setTextSize(16);
         button.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         button.setIncludeFontPadding(false);
-        button.setMinWidth(dp(64));
-        button.setMinHeight(dp(64));
+        button.setMinWidth(dp(76));
+        button.setMinHeight(dp(76));
         button.setClickable(true);
         button.setFocusable(true);
         button.setStateListAnimator(null);
         button.setPadding(dp(2), 0, dp(2), 0);
-        button.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(64)));
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(76), dp(76)));
         return button;
     }
 
@@ -297,6 +386,7 @@ public class MainActivity extends Activity {
         if (baseElapsedMillis > 0L || !laps.isEmpty()) {
             resetStopwatch();
             leftButton.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+            showInterstitialAd();
         }
     }
 
@@ -360,7 +450,7 @@ public class MainActivity extends Activity {
         long elapsedMillis = currentElapsedMillis();
         String time = formatDuration(elapsedMillis);
         timeView.setText(time);
-        timeView.setTextSize(time.length() > 8 ? 34 : 40);
+        timeView.setTextSize(time.length() > 8 ? 39 : 46);
         if (timerDialView != null) {
             timerDialView.setState(elapsedMillis, running);
         }
@@ -419,13 +509,13 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, 0, 0, 0);
 
-        TextView number = createLapText("#" + lap.number, 15, SUBTLE, Gravity.START);
-        TextView lapTime = createLapText(formatDuration(lap.lapDurationMillis), 18, WHITE, Gravity.CENTER);
-        TextView totalTime = createLapText(formatDuration(lap.totalMillis), 15, SUBTLE, Gravity.END);
+        TextView number = createLapText("#" + lap.number, 16, SUBTLE, Gravity.START);
+        TextView lapTime = createLapText(formatDuration(lap.lapDurationMillis), 20, WHITE, Gravity.CENTER);
+        TextView totalTime = createLapText(formatDuration(lap.totalMillis), 16, SUBTLE, Gravity.END);
 
-        row.addView(number, new LinearLayout.LayoutParams(0, dp(48), 0.7f));
-        row.addView(lapTime, new LinearLayout.LayoutParams(0, dp(48), 1.15f));
-        row.addView(totalTime, new LinearLayout.LayoutParams(0, dp(48), 1.15f));
+        row.addView(number, new LinearLayout.LayoutParams(0, dp(54), 0.7f));
+        row.addView(lapTime, new LinearLayout.LayoutParams(0, dp(54), 1.15f));
+        row.addView(totalTime, new LinearLayout.LayoutParams(0, dp(54), 1.15f));
         return row;
     }
 
